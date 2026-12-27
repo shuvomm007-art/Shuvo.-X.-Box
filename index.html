@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Shuvo.X.Bet</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top, #18233f 0%, #090d16 65%);
+      color: #f3f6ff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 12px;
+      gap: 10px;
+    }
+    .top {
+      width: 100%;
+      max-width: 460px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(22, 29, 48, 0.85);
+      padding: 11px 15px;
+      border-radius: 14px;
+      border: 1px solid #2d3e66;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    .brand { font-weight: 900; font-size: 18px; letter-spacing: 0.6px; color: #5ce1e6; text-shadow: 0 0 12px rgba(92,225,230,0.45); }
+    .bal-box { text-align: right; }
+    .bal-label { font-size: 10px; color: #8ea0c7; display: block; }
+    .bal { font-weight: 800; font-size: 17px; color: #ffd166; }
+
+    .stage-wrap {
+      width: 100%;
+      max-width: 460px;
+      position: relative;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid #2d3e66;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.5);
+    }
+    canvas {
+      width: 100%;
+      height: 360px;
+      display: block;
+      background: linear-gradient(180deg, #0d1528 0%, #111b33 65%, #16223d 100%);
+    }
+    .shake { animation: shake 0.35s linear; }
+    @keyframes shake {
+      0%, 100% { transform: translate(0, 0); }
+      20% { transform: translate(-7px, 4px); }
+      40% { transform: translate(7px, -4px); }
+      60% { transform: translate(-5px, -3px); }
+      80% { transform: translate(5px, 3px); }
+    }
+
+    .controls {
+      width: 100%;
+      max-width: 460px;
+      display: grid;
+      grid-template-columns: 1fr 1.15fr;
+      gap: 10px;
+    }
+    .bet-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #161d30;
+      border-radius: 14px;
+      padding: 6px;
+      border: 1px solid #2d3e66;
+    }
+    button {
+      border: 0;
+      border-radius: 11px;
+      padding: 13px 14px;
+      font-weight: 800;
+      cursor: pointer;
+      font-size: 15px;
+      transition: transform 0.08s ease;
+    }
+    button:active { transform: scale(0.96); }
+    .step { background: #263559; color: #fff; width: 46px; font-size: 20px; padding: 10px; }
+    .bet-val { font-size: 17px; font-weight: 800; color: #fff; }
+    .action { background: linear-gradient(135deg, #2ec4b6, #149e91); color: #051618; box-shadow: 0 4px 16px rgba(46,196,182,0.35); }
+    .cashout { background: linear-gradient(135deg, #ffd166, #f4a261); color: #1b1202; box-shadow: 0 4px 16px rgba(255,209,102,0.4); }
+
+    .sub {
+      width: 100%;
+      max-width: 460px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12.5px;
+      color: #a7b4d1;
+      gap: 8px;
+    }
+    .ad-btn { background: #2f416d; color: #fff; padding: 8px 12px; font-size: 12px; white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="brand">Shuvo.X.Bet</div>
+    <div class="bal-box">
+      <span class="bal-label">VIRTUAL BALANCE</span>
+      <div class="bal" id="balance">1,000,000</div>
+    </div>
+  </div>
+
+  <div class="stage-wrap" id="stageWrap">
+    <canvas id="game"></canvas>
+  </div>
+
+  <div class="controls">
+    <div class="bet-box">
+      <button class="step" id="minus">−</button>
+      <span class="bet-val" id="betVal">300</span>
+      <button class="step" id="plus">+</button>
+    </div>
+    <button class="action" id="mainBtn">শুরু করো</button>
+  </div>
+
+  <div class="sub">
+    <span id="status">ভার্চুয়াল প্লে • রিয়েল মানি নেই</span>
+    <button class="ad-btn" id="adBtn">অ্যাড রিকভারি (0/2)</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const stageWrap = document.getElementById("stageWrap");
+    const balEl = document.getElementById("balance");
+    const betEl = document.getElementById("betVal");
+    const mainBtn = document.getElementById("mainBtn");
+    const statusEl = document.getElementById("status");
+    const adBtn = document.getElementById("adBtn");
+
+    // High-DPI (4K-style sharp rendering)
+    const dpr = Math.min(window.devicePixelRatio || 2, 3);
+    const W = 460;
+    const H = 360;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.scale(dpr, dpr);
+
+    let balance = 1000000;
+    let bet = 300;
+    let adCount = 0;
+    let state = "idle"; // idle | running | cashed | crashed
+    let mult = 1.0;
+    let crashAt = 2.0;
+    let points = [];
+    let particles = [];
+    let arrow = null;
+    let lastTime = 0;
+
+    function syncUI() {
+      balEl.textContent = Math.floor(balance).toLocaleString("en-US");
+      betEl.textContent = bet;
+      if (state === "running") {
+        mainBtn.textContent = `উত্তোলন (${Math.floor(bet * mult).toLocaleString("en-US")})`;
+        mainBtn.className = "cashout";
+      } else {
+        mainBtn.textContent = "শুরু করো";
+        mainBtn.className = "action";
+      }
+      adBtn.textContent = `অ্যাড রিকভারি (${adCount}/2)`;
+    }
+
+    function pickCrashMultiplier() {
+      const r = Math.random();
+      const val = 1.05 + Math.pow(r, 2.7) * 113.95;
+      return Math.min(115, Number(val.toFixed(2)));
+    }
+
+    function spawnBurst(x, y, color) {
+      for (let i = 0; i < 28; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 1.5 + Math.random() * 4.5;
+        particles.push({
+          x, y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1,
+          color
+        });
+      }
+    }
+
+    function startRound() {
+      if (balance < bet) {
+        statusEl.textContent = "ব্যালেন্স কম! অ্যাড রিকভারি চাপো।";
+        return;
+      }
+      balance -= bet;
+      mult = 1.0;
+      crashAt = pickCrashMultiplier();
+      points = [{ x: 40, y: H - 55 }];
+      particles = [];
+      arrow = null;
+      state = "running";
+      statusEl.textContent = "পাখি উড়ছে... তীর লাগার আগে উত্তোলন করো!";
+      syncUI();
+    }
+
+    function cashOut() {
+      if (state !== "running") return;
+      const win = bet * mult;
+      balance += win;
+      state = "cashed";
+      const last = points[points.length - 1];
+      spawnBurst(last.x, last.y, "#2ec4b6");
+      statusEl.textContent = `সফল! ${mult.toFixed(2)}x এ +${Math.floor(win).toLocaleString("en-US")} উঠেছে।`;
+      syncUI();
+    }
+
+    document.getElementById("minus").onclick = () => {
+      if (state === "running") return;
+      bet = Math.max(100, bet - 100);
+      syncUI();
+    };
+    document.getElementById("plus").onclick = () => {
+      if (state === "running") return;
+      bet = Math.min(100000, bet + 100);
+      syncUI();
+    };
+    mainBtn.onclick = () => (state === "running" ? cashOut() : startRound());
+    adBtn.onclick = () => {
+      adCount++;
+      if (adCount >= 2) {
+        balance = Math.max(balance, 100000);
+        adCount = 0;
+        statusEl.textContent = "রিকভারি সম্পন্ন! ব্যালেন্স রিফিল হয়েছে।";
+      } else {
+        statusEl.textContent = "আরও ১টা অ্যাড দেখলে রিকভারি হবে।";
+      }
+      syncUI();
+    };
+
+    function drawBird(x, y, crashed, time) {
+      ctx.save();
+      ctx.translate(x, y);
+      const wing = crashed ? 0 : Math.sin(time * 0.022) * 8;
+
+      // Glow
+      ctx.shadowColor = crashed ? "#ff4d6d" : "#ffd166";
+      ctx.shadowBlur = 18;
+
+      // Wing
+      ctx.fillStyle = crashed ? "#ff758f" : "#ffe08a";
+      ctx.beginPath();
+      ctx.ellipse(-2, -6 + wing * 0.5, 11, 5, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Body (3D shading)
+      const grad = ctx.createRadialGradient(-3, -4, 2, 0, 0, 14);
+      grad.addColorStop(0, crashed ? "#ff99ac" : "#fff3b0");
+      grad.addColorStop(1, crashed ? "#c9184a" : "#e09f3e");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 13, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Beak
+      ctx.fillStyle = "#f77f00";
+      ctx.beginPath();
+      ctx.moveTo(11, -2);
+      ctx.lineTo(19, 1);
+      ctx.lineTo(11, 4);
+      ctx.closePath();
+      ctx.fill();
+
+      // Eye
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#0b0f19";
+      ctx.beginPath();
+      ctx.arc(6, -3, 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function loop(ts) {
+      const dt = Math.min(0.05, (ts - lastTime) / 1000 || 0);
+      lastTime = ts;
+
+      ctx.clearRect(0, 0, W, H);
+
+      // Background grid lines
+      ctx.strokeStyle = "rgba(92, 225, 230, 0.08)";
+      ctx.lineWidth = 1;
+      for (let i = 1; i <= 4; i++) {
+        const y = i * 70;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+      }
+
+      // Scale labels
+      ctx.fillStyle = "#7c91bf";
+      ctx.font = "bold 11px sans-serif";
+      ["115x", "50x", "12x", "1.0x"].forEach((lbl, i) => {
+        ctx.fillText(lbl, 10, 32 + i * 88);
+      });
+
+      if (state === "running") {
+        mult += dt * (0.28 + mult * 0.085);
+        const last = points[points.length - 1];
+        const nx = Math.min(W - 60, last.x + dt * 62);
+        const wave = Math.sin(ts * 0.011) * 10;
+        const targetY = Math.max(42, H - 55 - Math.log2(mult + 1) * 60 + wave);
+        points.push({ x: nx, y: targetY });
+        if (points.length > 95) points.shift();
+
+        if (mult >= crashAt) {
+          state = "crashed";
+          arrow = { tx: nx, ty: targetY };
+          spawnBurst(nx, targetY, "#ff4d6d");
+          stageWrap.classList.remove("shake");
+          void stageWrap.offsetWidth;
+          stageWrap.classList.add("shake");
+          if (navigator.vibrate) navigator.vibrate([120, 40, 120]);
+          statusEl.textContent = `তীর লেগেছে! ${crashAt.toFixed(2)}x এ রাউন্ড শেষ।`;
+        }
+        syncUI();
+      }
+
+      // Draw glowing curve trail
+      if (points.length > 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+        for (const p of points) ctx.lineTo(p.x, p.y);
+        ctx.strokeStyle = state === "crashed" ? "#ff4d6d" : "#5ce1e6";
+        ctx.lineWidth = 4;
+        ctx.shadowColor = state === "crashed" ? "#ff4d6d" : "#5ce1e6";
+        ctx.shadowBlur = 12;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Draw bird
+      const head = points[points.length - 1] || { x: 75, y: H - 65 };
+      drawBird(head.x, head.y, state === "crashed", ts);
+
+      // Draw arrow on crash
+      if (arrow) {
+        ctx.save();
+        ctx.strokeStyle = "#ff4d6d";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(arrow.tx + 34, arrow.ty - 20);
+        ctx.lineTo(arrow.tx + 2, arrow.ty - 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Particles
+      particles.forEach((p, idx) => {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life -= dt * 1.8;
+        if (p.life <= 0) {
+          particles.splice(idx, 1);
+          return;
+        }
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      });
+
+      // Big multiplier text
+      ctx.save();
+      ctx.fillStyle = state === "crashed" ? "#ff6b81" : "#ffffff";
+      ctx.font = "900 44px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.shadowColor = state === "crashed" ? "rgba(255,77,109,0.5)" : "rgba(92,225,230,0.4)";
+      ctx.shadowBlur = 16;
+      ctx.fillText(`${mult.toFixed(2)}x`, W / 2 + 16, 78);
+      ctx.restore();
+
+      requestAnimationFrame(loop);
+    }
+
+    syncUI();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
