@@ -28,11 +28,14 @@
       border-radius: 14px;
       border: 1px solid #2d3e66;
       box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+      gap: 10px;
     }
     .brand { font-weight: 900; font-size: 18px; letter-spacing: 0.6px; color: #5ce1e6; text-shadow: 0 0 12px rgba(92,225,230,0.45); }
+    .top-right { display: flex; align-items: center; gap: 10px; }
     .bal-box { text-align: right; }
     .bal-label { font-size: 10px; color: #8ea0c7; display: block; }
     .bal { font-weight: 800; font-size: 17px; color: #ffd166; }
+    .snd-btn { background: #263559; color: #fff; padding: 8px 10px; border-radius: 10px; font-size: 13px; }
 
     .stage-wrap {
       width: 100%;
@@ -105,9 +108,12 @@
 <body>
   <div class="top">
     <div class="brand">Shuvo.X.Bet</div>
-    <div class="bal-box">
-      <span class="bal-label">VIRTUAL BALANCE</span>
-      <div class="bal" id="balance">1,000,000</div>
+    <div class="top-right">
+      <div class="bal-box">
+        <span class="bal-label">VIRTUAL BALANCE</span>
+        <div class="bal" id="balance">1,000,000</div>
+      </div>
+      <button class="snd-btn" id="sndBtn" title="Sound">🔊</button>
     </div>
   </div>
 
@@ -138,8 +144,90 @@
     const mainBtn = document.getElementById("mainBtn");
     const statusEl = document.getElementById("status");
     const adBtn = document.getElementById("adBtn");
+    const sndBtn = document.getElementById("sndBtn");
 
-    // High-DPI (4K-style sharp rendering)
+    // Web Audio API Sound Engine (no external MP3 required)
+    let audioCtx = null;
+    let soundOn = true;
+
+    function ensureAudio() {
+      if (!soundOn) return null;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+
+    function playTone(freq, endFreq, duration, type = "sine", vol = 0.14, delay = 0) {
+      const ctxA = ensureAudio();
+      if (!ctxA) return;
+      const now = ctxA.currentTime + delay;
+      const osc = ctxA.createOscillator();
+      const gain = ctxA.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + duration);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(vol, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      osc.connect(gain);
+      gain.connect(ctxA.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    }
+
+    function playNoiseBurst(duration = 0.25, vol = 0.22) {
+      const ctxA = ensureAudio();
+      if (!ctxA) return;
+      const bufferSize = Math.floor(ctxA.sampleRate * duration);
+      const buffer = ctxA.createBuffer(1, bufferSize, ctxA.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.5);
+      }
+      const src = ctxA.createBufferSource();
+      src.buffer = buffer;
+
+      const filter = ctxA.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(1400, ctxA.currentTime);
+      filter.frequency.exponentialRampToValueAtTime(180, ctxA.currentTime + duration);
+
+      const gain = ctxA.createGain();
+      gain.gain.setValueAtTime(vol, ctxA.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctxA.currentTime + duration);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctxA.destination);
+      src.start();
+    }
+
+    const sfx = {
+      click: () => playTone(520, 680, 0.07, "triangle", 0.1),
+      start: () => {
+        playTone(440, 660, 0.12, "triangle", 0.12, 0);
+        playTone(660, 880, 0.14, "sine", 0.1, 0.07);
+      },
+      cashout: () => {
+        playTone(587.33, 783.99, 0.12, "triangle", 0.14, 0);
+        playTone(783.99, 1046.5, 0.18, "sine", 0.14, 0.09);
+        playTone(1046.5, 1318.5, 0.25, "sine", 0.12, 0.18);
+      },
+      crash: () => {
+        playTone(260, 55, 0.32, "sawtooth", 0.16, 0);
+        playNoiseBurst(0.32, 0.24);
+      },
+      recover: () => {
+        playTone(523.25, 783.99, 0.15, "sine", 0.12, 0);
+        playTone(783.99, 1046.5, 0.2, "sine", 0.12, 0.12);
+      }
+    };
+
+    // High-DPI rendering
     const dpr = Math.min(window.devicePixelRatio || 2, 3);
     const W = 460;
     const H = 360;
@@ -150,13 +238,14 @@
     let balance = 1000000;
     let bet = 300;
     let adCount = 0;
-    let state = "idle"; // idle | running | cashed | crashed
+    let state = "idle";
     let mult = 1.0;
     let crashAt = 2.0;
     let points = [];
     let particles = [];
     let arrow = null;
     let lastTime = 0;
+    let lastTickMult = 1.0;
 
     function syncUI() {
       balEl.textContent = Math.floor(balance).toLocaleString("en-US");
@@ -169,6 +258,7 @@
         mainBtn.className = "action";
       }
       adBtn.textContent = `অ্যাড রিকভারি (${adCount}/2)`;
+      sndBtn.textContent = soundOn ? "🔊" : "🔇";
     }
 
     function pickCrashMultiplier() {
@@ -181,28 +271,25 @@
       for (let i = 0; i < 28; i++) {
         const angle = Math.random() * Math.PI * 2;
         const speed = 1.5 + Math.random() * 4.5;
-        particles.push({
-          x, y,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed,
-          life: 1,
-          color
-        });
+        particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: 1, color });
       }
     }
 
     function startRound() {
       if (balance < bet) {
         statusEl.textContent = "ব্যালেন্স কম! অ্যাড রিকভারি চাপো।";
+        sfx.click();
         return;
       }
       balance -= bet;
       mult = 1.0;
+      lastTickMult = 1.0;
       crashAt = pickCrashMultiplier();
       points = [{ x: 40, y: H - 55 }];
       particles = [];
       arrow = null;
       state = "running";
+      sfx.start();
       statusEl.textContent = "পাখি উড়ছে... তীর লাগার আগে উত্তোলন করো!";
       syncUI();
     }
@@ -212,20 +299,28 @@
       const win = bet * mult;
       balance += win;
       state = "cashed";
+      sfx.cashout();
       const last = points[points.length - 1];
       spawnBurst(last.x, last.y, "#2ec4b6");
       statusEl.textContent = `সফল! ${mult.toFixed(2)}x এ +${Math.floor(win).toLocaleString("en-US")} উঠেছে।`;
       syncUI();
     }
 
+    sndBtn.onclick = () => {
+      soundOn = !soundOn;
+      if (soundOn) sfx.click();
+      syncUI();
+    };
     document.getElementById("minus").onclick = () => {
       if (state === "running") return;
       bet = Math.max(100, bet - 100);
+      sfx.click();
       syncUI();
     };
     document.getElementById("plus").onclick = () => {
       if (state === "running") return;
       bet = Math.min(100000, bet + 100);
+      sfx.click();
       syncUI();
     };
     mainBtn.onclick = () => (state === "running" ? cashOut() : startRound());
@@ -234,8 +329,10 @@
       if (adCount >= 2) {
         balance = Math.max(balance, 100000);
         adCount = 0;
+        sfx.recover();
         statusEl.textContent = "রিকভারি সম্পন্ন! ব্যালেন্স রিফিল হয়েছে।";
       } else {
+        sfx.click();
         statusEl.textContent = "আরও ১টা অ্যাড দেখলে রিকভারি হবে।";
       }
       syncUI();
@@ -246,17 +343,14 @@
       ctx.translate(x, y);
       const wing = crashed ? 0 : Math.sin(time * 0.022) * 8;
 
-      // Glow
       ctx.shadowColor = crashed ? "#ff4d6d" : "#ffd166";
       ctx.shadowBlur = 18;
 
-      // Wing
       ctx.fillStyle = crashed ? "#ff758f" : "#ffe08a";
       ctx.beginPath();
       ctx.ellipse(-2, -6 + wing * 0.5, 11, 5, -0.35, 0, Math.PI * 2);
       ctx.fill();
 
-      // Body (3D shading)
       const grad = ctx.createRadialGradient(-3, -4, 2, 0, 0, 14);
       grad.addColorStop(0, crashed ? "#ff99ac" : "#fff3b0");
       grad.addColorStop(1, crashed ? "#c9184a" : "#e09f3e");
@@ -265,7 +359,6 @@
       ctx.ellipse(0, 0, 13, 10, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Beak
       ctx.fillStyle = "#f77f00";
       ctx.beginPath();
       ctx.moveTo(11, -2);
@@ -274,7 +367,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Eye
       ctx.shadowBlur = 0;
       ctx.fillStyle = "#0b0f19";
       ctx.beginPath();
@@ -290,7 +382,6 @@
 
       ctx.clearRect(0, 0, W, H);
 
-      // Background grid lines
       ctx.strokeStyle = "rgba(92, 225, 230, 0.08)";
       ctx.lineWidth = 1;
       for (let i = 1; i <= 4; i++) {
@@ -301,7 +392,6 @@
         ctx.stroke();
       }
 
-      // Scale labels
       ctx.fillStyle = "#7c91bf";
       ctx.font = "bold 11px sans-serif";
       ["115x", "50x", "12x", "1.0x"].forEach((lbl, i) => {
@@ -310,6 +400,13 @@
 
       if (state === "running") {
         mult += dt * (0.28 + mult * 0.085);
+
+        // Subtle rising tick every ~0.8x
+        if (mult - lastTickMult >= 0.8) {
+          lastTickMult = mult;
+          playTone(340 + Math.min(500, mult * 12), null, 0.035, "sine", 0.04, 0);
+        }
+
         const last = points[points.length - 1];
         const nx = Math.min(W - 60, last.x + dt * 62);
         const wave = Math.sin(ts * 0.011) * 10;
@@ -320,6 +417,7 @@
         if (mult >= crashAt) {
           state = "crashed";
           arrow = { tx: nx, ty: targetY };
+          sfx.crash();
           spawnBurst(nx, targetY, "#ff4d6d");
           stageWrap.classList.remove("shake");
           void stageWrap.offsetWidth;
@@ -330,7 +428,6 @@
         syncUI();
       }
 
-      // Draw glowing curve trail
       if (points.length > 1) {
         ctx.save();
         ctx.beginPath();
@@ -344,11 +441,9 @@
         ctx.restore();
       }
 
-      // Draw bird
       const head = points[points.length - 1] || { x: 75, y: H - 65 };
       drawBird(head.x, head.y, state === "crashed", ts);
 
-      // Draw arrow on crash
       if (arrow) {
         ctx.save();
         ctx.strokeStyle = "#ff4d6d";
@@ -360,7 +455,6 @@
         ctx.restore();
       }
 
-      // Particles
       particles.forEach((p, idx) => {
         p.x += p.vx;
         p.y += p.vy;
@@ -377,7 +471,6 @@
         ctx.globalAlpha = 1;
       });
 
-      // Big multiplier text
       ctx.save();
       ctx.fillStyle = state === "crashed" ? "#ff6b81" : "#ffffff";
       ctx.font = "900 44px system-ui, sans-serif";
